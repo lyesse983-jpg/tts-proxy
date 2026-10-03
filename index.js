@@ -34,6 +34,7 @@ app.all('/*', async (req, res) => {
  if (req.path.includes('/text-to-speech')) {
  body.voice_settings = VOICE_SETTINGS;
  body.speed = SPEED;
+ body.model_id = 'eleven_v4';
 
  // 自动补上下文
  if (!body.previous_text && lastText) {
