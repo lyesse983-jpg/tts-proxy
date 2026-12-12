@@ -12,7 +12,7 @@ const VOICE_SETTINGS = {
   similarity_boost: 0.8,
   style: 0.95
 };
-const SPEED = 1.30;
+const SPEED = 1.20;
 // ====================
 
 // 上下文记忆：存上一次生成的文本
