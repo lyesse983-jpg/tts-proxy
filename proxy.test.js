@@ -97,3 +97,30 @@ test('WebView preflight stays local, actual POST still needs a key', async t => 
   assert.equal(ok.headers.get('access-control-allow-origin'),origin);
   assert.equal(calls,1);
 });
+
+test('single speaker joins only unmarked question breaks and preserves words',async t=>{
+  const {send,calls}=await fixture(t,{TTS_SINGLE_SPEAKER:'true'});
+  await send({text:'几点了？\n\n一点十八。\n对不对？\r\n你说你要去的。\n还听吗？\n[softly] 好。\n谁？\n甲：我。'});
+  assert.equal(calls[0].body.text,'几点了？ 一点十八。\n对不对？ 你说你要去的。\n还听吗？\n[softly] 好。\n谁？\n甲：我。');
+  assert.equal(calls.length,1);
+});
+test('diagnostics only: no private material and no line changes, client stability wins',async t=>{
+  const logs=[];
+  t.mock.method(console,'info',(...args)=>logs.push(args));
+  const {send,calls}=await fixture(t,{DIRECTOR_DIAGNOSTICS:'true', TTS_STABILITY:'0.55'});
+  const text='private line？\n[custom private cue] secret';
+  await send({text,voice_settings:{stability:0.27}},'privatevoice','','privatekey');
+  assert.equal(calls[0].body.text,text);
+  assert.deepEqual(JSON.parse(logs[0][1]),{status:'off',stability:0.27,single:false,questionNextLines:[2],joined:0,cues:[]});
+});
+test('log only automatically applied cues, including one-based position',async t=>{
+  const logs=[];
+  t.mock.method(console,'info',(...args)=>logs.push(args));
+  const {send,calls}=await fixture(t,{DIRECTOR_DIAGNOSTICS:'true',DIRECTOR_ENABLED:'true',
+    DIRECTOR_API_KEY:'mock',DIRECTOR_CLIENT_KEY:'test',DIRECTOR_VOICES:'{"A":"restrained"}',
+    DIRECTOR_MIXED:'true',TTS_SINGLE_SPEAKER:'true'});
+  await send({text:'[custom] 不动。\n（忍住笑）真的啊？\n是啊。'});
+  assert.equal(calls.length,1);
+  assert.deepEqual(JSON.parse(logs[0][1]).cues,[{clause:1,tag:'holding back laughter'}]);
+  assert.equal(calls[0].body.text,'[custom] 不动。\n[holding back laughter] 真的啊？ 是啊。');
+});
