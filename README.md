@@ -64,3 +64,9 @@ cues.json 存放分组候选词，performance.js 处理动作和场景限制，d
 - TTS_SINGLE_SPEAKER=true 将问号后独立换行的续句接到同一行，保留问号。跳过带手写标签、常见角色标记或引用开头的行。独立于导演开关。只能减少类似对话的断行，不能锁定合成声线。
 - DIRECTOR_DIAGNOSTICS=true 在合成前输出 tts-diagnostic。stability 是即将发送的值，null 表示无有效数值。questionNextLines 是问句后续行的行号（合并前，含空行），joined 为合并数。cues 仅列实际新增的词典提示，clause 从 1 开始，按导演可处理的分句编号，不含锁定行，after 表示句尾。非录音时间戳。仅处理不超过 4000 个 UTF-16 单元的文本。
 - 日志不输出原文、手写提示、密钥或音色 ID，但新增提示可透露情境，仅临时开启。排查完成设为 false。无需新增 API 请求。
+
+## 动态候选与耗时排查
+
+默认精简导演请求。保留所有对白分句，日常声音提示常驻，按文本线索扩展候选。特殊分类仍受原开关限制。筛选只影响发给模型的建议词表，原有校验、本地动作规则及手写提示保护不变。设 DIRECTOR_DYNAMIC=false 可恢复完整提示词及原候选策略。
+
+开启 DIRECTOR_DIAGNOSTICS 后，调用导演时会记录 candidates（候选数）、promptBytes（两条提示内容的 UTF-8 字节数，并非计费 token）、timeoutMs（配置时限）、headersMs（收到响应头时的耗时，未收到则省略）、waitMs（导演请求至处理结束的耗时，均以毫秒计）。本地直通不含这些字段。耗时不包含 ElevenLabs 合成。一次请求仍至多调用一次导演。
