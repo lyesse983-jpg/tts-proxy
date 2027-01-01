@@ -80,7 +80,7 @@ function isAction(chunk) {
       action.test(piece.replace(/^(?:没忍住|轻轻地?)(?=.)/u,'')));
 }
 
-function render(text, parts, tail, plan, intensity, groups) {
+function render(text, parts, tail, plan, intensity, groups, report, offset) {
   if (!Array.isArray(plan)) throw Error('Invalid plan');
   const length = Array.from(text).length;
   const max = length <= 30 ? 1 : length <= 100 ? 2 : length <= 250 ? 3 : Math.min(8, 3 + Math.ceil((length-250)/150));
@@ -114,6 +114,10 @@ function render(text, parts, tail, plan, intensity, groups) {
   const end=actionCue(tail);
   const suffix = end && tags.size<budget && end!==last && !(end==='kiss' && kissed) &&
     allowed(groups,end,tail,'',parts.at(-1).line) ? '['+end+']' : '';
+  if (report) {
+    for (const [i,tag] of tags) report.push({clause:offset+i+1, tag});
+    if (suffix) report.push({clause:offset+parts.length, after:true, tag:end});
+  }
   return parts.map(({line,before},i) => clean(before) +
     (tags.has(i) ? '[' + tags.get(i) + '] ' : '') + line).join('') + clean(tail) + suffix;
 }
@@ -159,10 +163,13 @@ module.exports = function makeDirector(env, request) {
     const groups=choices(env,jobs.filter(j=>j.parts).map(j=>j.source).join('\n'));
     const lines=jobs.flatMap(j=>j.parts?.map((p,i)=>[j.offset+i,p.before+p.line])||[]);
     // Reuse the same action allowlist, dialogue protection and cue limits offline.
-    const local = jobs.map(j=>j.parts ? render(j.source,j.parts,j.tail,[],intensity,groups) : j.source).join('');
-    const fallback = status => local===text ? skip(status) : {text:local,status:'local_'+status};
+    const trace = () => env.DIRECTOR_DIAGNOSTICS==='true' ? [] : null;
+    const localCues = trace();
+    const done = (text,status,cues) => cues ? {text,status,cues} : {text,status};
+    const local = jobs.map(j=>j.parts ? render(j.source,j.parts,j.tail,[],intensity,groups,localCues,j.offset) : j.source).join('');
+    const fallback = status => local===text ? skip(status) : done(local,'local_'+status,localCues);
     if (Array.from(text).length <= 30 && local !== text && local.includes('['))
-      return {text:local,status:'applied_local'};
+      return done(local,'applied_local',localCues);
     const controller = new AbortController();
     const stop = () => controller.abort();
     signal.addEventListener('abort',stop,{once:true});
@@ -191,9 +198,10 @@ module.exports = function makeDirector(env, request) {
       const plan = parsePlan(choice?.message?.content, count);
       if (typeof plan === 'string') return fallback('fallback_' + plan);
       phase = 'render';
+      const cues = trace();
       const result = jobs.map(j=>j.parts ? render(j.source,j.parts,j.tail,
-        plan.map(([i,m,c])=>[Number.isInteger(i)?i-j.offset:-1,m,c]),intensity,groups) : j.source).join('');
-      return {text:result, status:result===text?'unchanged':'applied'};
+        plan.map(([i,m,c])=>[Number.isInteger(i)?i-j.offset:-1,m,c]),intensity,groups,cues,j.offset) : j.source).join('');
+      return done(result,result===text?'unchanged':'applied',cues);
     } catch {
       if (signal.aborted) return skip('cancelled');
       return fallback(controller.signal.aborted?'timeout':'fallback_'+phase);
