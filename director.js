@@ -10,9 +10,15 @@ const styles = {
 
 function parsePlan(content, count) {
   if (typeof content !== 'string' || !content.trim()) return 'empty';
-  const raw = content.trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i,'$1');
+  const raw = content.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i,'').replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i,'$1');
   let rows;
-  try { rows = JSON.parse(raw); } catch { return 'json'; }
+  try { rows = JSON.parse(raw); } catch {
+    // Accept a single wrapped object only. Never execute or synthesize surrounding prose.
+    const start = raw.indexOf('{');
+    const end = raw.lastIndexOf('}');
+    if (start < 0 || end <= start || /[\[\]]/.test(raw.slice(0,start)+raw.slice(end+1))) return 'json';
+    try { rows = JSON.parse(raw.slice(start,end+1)); } catch { return 'json'; }
+  }
   if (!Array.isArray(rows)) rows = rows?.plan ?? rows?.cues ?? rows?.tags;
   if (!Array.isArray(rows)) return 'shape';
   if (rows.length === 3 && ['string','number'].includes(typeof rows[0])) rows = [rows];
@@ -38,11 +44,11 @@ function prompt(style, intensity, groups) {
     styles[style],
     'daily 日常极少提示。jealous 吃醋或嘴硬。sincere 坦白、认真、承诺整段不加提示。tease 逗人使坏。close 亲密不自动耳语。',
     '保留改口、犹豫、句中转折，绝不润色。昵称可能是警告、无奈或普通呼唤，绝不据此推断温柔。只在确实有可听见的变化时加提示，无明显理由就不要笑。停顿优先保留原标点。',
-    '输入每项为 [序号,原文]。括号动作只作情境参考。仅返回 JSON 数组，每项 [序号,"档位","提示"]，按序排列，无需提示返回 []。不要返回台词或解释。',
+    '输入每项为 [序号,原文]。括号动作只作情境参考。仅返回一个 JSON 对象，唯一字段 plan 是数组，每项 [序号,"档位","提示"]，按序排列，无需提示返回 {"plan":[]}。不要返回台词或解释。',
     '从词典中原样挑选，不带方括号。五档是上下文判断，不要求每句打标。sincere 的重要台词保持干净，转入认真前可在前一句自然换气。',
     'smiling 是带笑说，holding back laughter 是忍住笑，chuckles 才是笑出声。不要在哈哈后加笑。说漏嘴后的笑留在后面。吸气、呼气、叹息分开；提到呼吸不等于要加。困的是说话人才能 sleepy。轻声不等于耳语。',
     '中文可以尝试中文提示，其他语言优先英文。不要改变语言或口音。停顿和已有省略号不叠加。特殊音效必须有紧邻的明确动作且语义准确。只选真实需要的事件，不补剧情。词典：'+JSON.stringify(groups),
-    '严格输出双层 JSON 数组，例如 [[0,"tease","smiling"]] 或 []。索引从 0 开始，档位只填英文，最多8项。禁止 Markdown。',
+    '严格输出 JSON 对象，例如 {"plan":[[0,"tease","smiling"]]} 或 {"plan":[]}。索引从 0 开始，档位只填英文，最多8项。禁止 Markdown。',
     {low:'只标最明确的变化。', natural:'宁少勿多，不凑数。', rich:'可以突出清晰转折，避免重复。'}[intensity]
   ].join('\n');
 }
@@ -157,14 +163,15 @@ module.exports = function makeDirector(env, request) {
         headers:{'Content-Type':'application/json', Authorization:'Bearer '+env.DIRECTOR_API_KEY},
         body:JSON.stringify({
           model:env.DIRECTOR_MODEL || 'Qwen/Qwen3-30B-A3B-Instruct-2507',
-          temperature:0.15, max_tokens:256, stream:false,
+          temperature:0.15, max_tokens:512, stream:false,
+          response_format:{type:'json_object'},
           messages:[{role:'system',content:prompt(profiles[voice],intensity,groups)},
             {role:'user',content:JSON.stringify(lines)}]
         })
       });
       if (!response.ok) {
         response.body?.destroy?.();
-        return skip('upstream');
+        return skip(Number.isInteger(response.status) ? 'upstream_'+response.status : 'upstream');
       }
       phase = 'response';
       const data = await response.json();
