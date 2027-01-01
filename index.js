@@ -34,6 +34,21 @@ function createApp(env = process.env, request = fetch) {
   }, 30000).unref();
 
   app.get('/', (_, res) => res.json({ status: 'ok', service: 'tts-proxy' }));
+  // Capacitor WebView sends OPTIONS without credentials before a JSON POST.
+  const origins = new Set(['https://localhost', 'http://localhost', 'capacitor://localhost']);
+  app.use((req, res, next) => {
+    const origin = req.get('origin');
+    res.vary('Origin');
+    if (origin && !origins.has(origin)) return res.sendStatus(403);
+    if (origin) res.set('Access-Control-Allow-Origin', origin);
+    if (req.method !== 'OPTIONS') return next();
+    if (!origin || !['GET', 'HEAD', 'POST'].includes(req.get('access-control-request-method'))) {
+      return res.sendStatus(403);
+    }
+    res.set('Access-Control-Allow-Methods', 'GET, HEAD, POST');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, xi-api-key, X-TTS-Session, X-Proxy-Token');
+    return res.status(204).end();
+  });
   app.use((req, res, next) => {
     if (!req.get('xi-api-key') ||
         (env.PROXY_TOKEN && req.get('x-proxy-token') !== env.PROXY_TOKEN)) {
