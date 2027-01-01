@@ -133,12 +133,17 @@ module.exports = function makeDirector(env, request) {
     const skip = status => ({text,status});
     if (!env.DIRECTOR_API_KEY || (!env.PROXY_TOKEN &&
         (!env.DIRECTOR_CLIENT_KEY || apiKey !== env.DIRECTOR_CLIENT_KEY))) return skip('unauthorized');
-    if (!Object.hasOwn(profiles,voice) || !/^eleven_(v3|v4|v4_turbo)$/.test(model) ||
-        typeof text !== 'string' || !text.trim() || text.length > 4000 ||
-        /https?:\/\/|验证码|逐字|~~~|\x60/u.test(text)) return skip('bypass');
+    if (!Object.hasOwn(profiles,voice)) return skip('bypass_voice');
+    if (!/^eleven_(v3|v4|v4_turbo)$/.test(model)) return skip('bypass_model');
+    if (typeof text !== 'string' || !text.trim()) return skip('bypass_empty');
+    if (text.length > 4000) return skip('bypass_length');
+    if (/https?:\/\/|验证码|~~~|\x60/u.test(text)) return skip('bypass_protected');
+    // Only explicit read-aloud instructions, not ordinary uses of 逐字.
+    if (/逐字(?:逐句|逐词)?(?:地)?\s*(?:照着|按原文|给我|帮我)?\s*(?:朗读|读|念|诵读|播报)/u.test(text))
+      return skip('bypass_verbatim');
     // Handwritten scripts pass through. Optional mixed mode locks whole tagged lines.
     const tagged = /\[[^\]\n]+\]/u;
-    if (tagged.test(text) && !mixed) return skip('bypass');
+    if (tagged.test(text) && !mixed) return skip('bypass_manual');
     const blocks = tagged.test(text) ? text.split(/(\n)/u) : [text];
     let count=0;
     const jobs=blocks.map(source=>{
@@ -149,7 +154,8 @@ module.exports = function makeDirector(env, request) {
       count+=parts.length;
       return {source,parts,tail,offset};
     });
-    if (!count || count>120) return skip('bypass');
+    if (!count) return skip('bypass_no_lines');
+    if (count>120) return skip('bypass_segments');
     const groups=choices(env,jobs.filter(j=>j.parts).map(j=>j.source).join('\n'));
     const lines=jobs.flatMap(j=>j.parts?.map((p,i)=>[j.offset+i,p.before+p.line])||[]);
     const controller = new AbortController();
