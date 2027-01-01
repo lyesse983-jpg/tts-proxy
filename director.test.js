@@ -191,3 +191,34 @@ test('trace includes only final approved cues and skips rejected proposals',asyn
   const out=await director({...env,DIRECTOR_DIAGNOSTICS:'true'},async()=>answer([[0,'daily','private'],[1,'daily','curious']]))({...input,text:'听见了。怎么了？'});
   assert.deepEqual(out.cues,[{clause:2,tag:'curious'}]);
 });
+
+test('dynamic prompt is smaller, keeps enabled effects and does not alter source',async()=>{
+  const payload={...input,text:'（雷声）你听见了吗？我在想，今天是不是要下雨。出门的时候还是把伞带上吧。'};
+  const samples=[];
+  for(const dynamic of ['true','false']){
+    const metrics={};
+    const direct=director({...env,DIRECTOR_EFFECTS:'true',DIRECTOR_DYNAMIC:dynamic},async(_,opts)=>{
+      const system=JSON.parse(opts.body).messages[0].content;
+      assert.ok(system.includes('thunder rumbling'));
+      assert.ok(!system.includes('pirate voice'));
+      samples.push({size:Buffer.byteLength(opts.body),metrics});
+      return answer([]);
+    });
+    const out=await direct({...payload,metrics});
+    assert.equal(out.text,'[thunder rumbling] 你听见了吗？我在想，今天是不是要下雨。出门的时候还是把伞带上吧。');
+    assert.ok(metrics.waitMs>=metrics.headersMs);
+    assert.ok(Object.values(metrics).every(Number.isFinite));
+  }
+  assert.ok(samples[0].size<samples[1].size);
+  assert.ok(samples[0].metrics.candidates<samples[1].metrics.candidates);
+});
+test('timeout reports wait and configured deadline without inventing a response',async()=>{
+  const metrics={};
+  const direct=director({...env,DIRECTOR_TIMEOUT_MS:'15'},(_,o)=>new Promise((resolve,reject)=>
+    o.signal.addEventListener('abort',()=>reject(Error()))));
+  const out=await direct({...input,text:'普通对白。',metrics});
+  assert.equal(out.status,'timeout');
+  assert.equal(metrics.timeoutMs,15);
+  assert.ok(metrics.waitMs>0);
+  assert.equal(metrics.headersMs,undefined);
+});
