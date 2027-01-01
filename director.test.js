@@ -132,3 +132,24 @@ test('fallback codes do not reveal content',async()=>{
     assert.deepEqual(out,{text:'原文',status:'fallback_'+reason});
   }
 });
+
+test('request JSON object only from director, preserve empty and reject broken plans',async()=>{
+  for (const [content,status] of [
+    ['{"plan":[]}', 'unchanged'],
+    ['<think>ignored</think>\n{"plan":[[0,"daily","curious"]]}','applied'],
+    ['输出：{"plan":[[0,"daily","curious"]]}。','applied'],
+    ['{"plan":[]}{"plan":[]}', 'fallback_json'],
+    ['{"plan":[[0,"daily","curious"]]', 'fallback_json']
+  ]) {
+    let request, calls=0;
+    const out=await director(env, async (_,opts)=>{
+      calls++; request=JSON.parse(opts.body);
+      return {ok:true,json:async()=>({choices:[{message:{content}}]})};
+    })({...input,text:'怎么了？'});
+    assert.equal(calls,1);
+    assert.deepEqual(request.response_format,{type:'json_object'});
+    assert.match(request.messages[0].content, /"plan"/);
+    assert.equal(out.status,status);
+    assert.equal(out.text,status==='applied'?'[curious] 怎么了？':'怎么了？');
+  }
+});
