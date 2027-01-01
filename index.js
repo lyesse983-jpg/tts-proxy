@@ -34,7 +34,7 @@ function createApp(env = process.env, request = fetch) {
     }
   }, 30000).unref();
 
-  app.get('/', (_, res) => res.json({ status: 'ok', service: 'tts-proxy', version: '3.0.0' }));
+  app.get('/', (_, res) => res.json({ status: 'ok', service: 'tts-proxy', version: '3.1.0' }));
   // Capacitor WebView sends OPTIONS without credentials before a JSON POST.
   const origins = new Set(['https://localhost', 'http://localhost', 'capacitor://localhost']);
   app.use((req, res, next) => {
