@@ -153,3 +153,15 @@ test('request JSON object only from director, preserve empty and reject broken p
     assert.equal(out.text,status==='applied'?'[curious] 怎么了？':'怎么了？');
   }
 });
+
+test('ordinary descriptions reach the director, explicit verbatim requests stay local',async()=>{
+  let calls=0;
+  const direct=director(env,async()=>{calls++;return answer([])});
+  for (const text of ['逐字逐句地描述一幅画。','逐字检查。','“cool, smooth”\n逐字逐句地分析这段文字。']) {
+    assert.deepEqual(await direct({...input,text}),{text,status:'unchanged'});
+  }
+  for (const text of ['请逐字朗读。','逐字逐句地念给我听。','请逐字读出以下文字。']) {
+    assert.deepEqual(await direct({...input,text}),{text,status:'bypass_verbatim'});
+  }
+  assert.equal(calls,3);
+});
