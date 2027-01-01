@@ -7,6 +7,7 @@ const { pipeline } = require('node:stream/promises');
 
 function createApp(env = process.env, request = fetch) {
   const app = express();
+  const direct = require('./director')(env, request);
   const timeout = Number(env.TTS_TIMEOUT_MS || 120000);
   const ttl = Number(env.TTS_CONTEXT_SECONDS || 0);
   const stability = Number(env.TTS_STABILITY || 0.4);
@@ -33,7 +34,7 @@ function createApp(env = process.env, request = fetch) {
     }
   }, 30000).unref();
 
-  app.get('/', (_, res) => res.json({ status: 'ok', service: 'tts-proxy' }));
+  app.get('/', (_, res) => res.json({ status: 'ok', service: 'tts-proxy', version: '3.0.0' }));
   // Capacitor WebView sends OPTIONS without credentials before a JSON POST.
   const origins = new Set(['https://localhost', 'http://localhost', 'capacitor://localhost']);
   app.use((req, res, next) => {
@@ -87,6 +88,11 @@ function createApp(env = process.env, request = fetch) {
           delete body.speed;
         }
         if (Object.keys(settings).length) body.voice_settings = settings;
+        const directed = await direct({text:body.text, voice, model:body.model_id,
+          apiKey, signal:controller.signal});
+        body.text = directed.text;
+        res.set('X-TTS-Director', directed.status);
+        if (env.DIRECTOR_LOG_STATUS === 'true') console.info('director:', directed.status);
         const session = req.get('x-tts-session');
         if (ttl && session && session.length <= 128 && typeof body.text === 'string' && body.text) {
           key = createHash('sha256').update(JSON.stringify(
