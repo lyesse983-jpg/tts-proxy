@@ -25,7 +25,7 @@ test('no decoration for serious lines or isolated names',async()=>{
 test('short budget, deduplication, cue allowlist and no rewriting',async()=>{
   const s='过来。再说一次。';
   assert.equal(await run(s,[[0,'tease','deadpan'],[1,'close','softly']]),'[deadpan] '+s);
-  assert.equal(await run(s,[[0,'daily','laughs'],[1,'close','kiss']]),s);
+  assert.equal(await run(s,[[0,'daily','not-a-cue'],[1,'close','kiss']]),s);
   assert.equal(await run(s,['改写成另一句话']),s);
   const long=s.repeat(12);
   assert.equal(await run(long,[[0,'daily','softly'],[2,'close','softly']]),'[softly] '+long);
@@ -73,4 +73,40 @@ test('end to end: separate keys and no history in director request, one synthesi
   assert.ok(!JSON.stringify(calls[0]).includes('PRIVATE_HISTORY'));
   assert.equal(calls[1].headers.Authorization,undefined);
   assert.equal(calls[1].body.text,'[chuckles] 还真点头啊？');
+});
+
+test('worldbook actions, punctuation, authentic corrections and no forced laugh',async()=>{
+  assert.equal(await run('（忍住笑）你倒是挺了解我的。嗯。',[]),'[holding back laughter] 你倒是挺了解我的。嗯。');
+  assert.equal(await run('我哪儿有……不是，你真亲啊？',[[1,'tease','pause']]),'我哪儿有……不是，你真亲啊？');
+  assert.equal(await run('哈哈哈，你真行。',[[0,'tease','laughs']]),'哈哈哈，你真行。');
+  assert.equal(await run('晚安。（亲了一下）',[],{DIRECTOR_KISS:'true'}),'晚安。[kiss]');
+  assert.equal(await run('你去睡吧。',[[0,'daily','sleepy']]),'你去睡吧。');
+});
+test('whole scripts pass through by default, opt-in mixed preserves tagged lines',async()=>{
+  const s='[轻轻叹了口气] 瑞瑞，你真是……\n（忍住笑）你倒是挺了解我的。';
+  assert.equal(await run(s,[]),s);
+  assert.equal(await run(s,[],{DIRECTOR_MIXED:'true'}),s.replace('（忍住笑）','[holding back laughter] '));
+});
+test('separate switches and explicit directions required for effects',async()=>{
+  const pairs=[
+    ['EFFECTS','雷声','thunder rumbling'],['BREATH','轻喘','pants softly'],
+    ['WET','水声','wet squelch'],['IMPACT','拍打屁股','loud spank'],
+    ['INTIMATE','深吻','deep wet kiss'],['ROLE','英式口音','British accent'],
+    ['EXPERIMENTAL','紧张','tense, cautious']
+  ];
+  for (const [key,stage,tag] of pairs) {
+    const opts={['DIRECTOR_'+key]:'true'};
+    const plan=[[0,'close',tag]];
+    const source='（'+stage+'）听见了吗？';
+    assert.equal(await run(source,plan,opts),'['+tag+'] 听见了吗？');
+    assert.equal(await run(source,plan),'听见了吗？');
+    assert.equal(await run('听见了吗？',plan,opts),'听见了吗？');
+  }
+});
+test('expanded vocabulary and protected dialogue',async()=>{
+  for (const t of ['smiling','curious','breathy','hesitates','闷笑一声','exhales','deadpan','laughs']) {
+    assert.equal(await run('听听看。',[[0,'daily',t]]),'['+t+'] 听听看。');
+  }
+  assert.equal(await run('你真行。',[[0,'daily','softly] 改写 [']]),'你真行。');
+  assert.equal(await run('（轻笑）嗯。',['改写']), '（轻笑）嗯。');
 });
