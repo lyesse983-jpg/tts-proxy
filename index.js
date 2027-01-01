@@ -5,6 +5,37 @@ const fetch = require('node-fetch');
 const { createHash } = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 
+// Preserve punctuation and manual delivery. Only join a question to its continuation.
+function singleSpeaker(source, rendered, enabled) {
+  const lines = rendered.split('\n');
+  const original = source.split('\n');
+  const boundaries = [];
+  let previous = -1;
+  const joins = new Set();
+  const protectedLine = /[\[\]\x60]|https?:\/\/|逐字|验证码|~~~|^\s*(?:[“「『"—-]|[^：:\s]{1,12}[：:])/u;
+  for (let i=0; i<lines.length; i++) {
+    if (!lines[i].trim()) continue;
+    if (previous >= 0 && /[?？]["”」』）)]?\s*$/u.test(lines[previous])) {
+      boundaries.push(i+1);
+      if (enabled && original.length===lines.length &&
+          !protectedLine.test(original[previous]) && !protectedLine.test(original[i])) {
+        for (let n=previous; n<i; n++) lines[n]=lines[n].trimEnd();
+        lines[i]=lines[i].trimStart();
+        joins.add(i);
+      }
+    }
+    previous=i;
+  }
+  const out=[];
+  for (let i=0; i<lines.length; i++) {
+    if (joins.has(i)) {
+      while (out.length && !out.at(-1).trim()) out.pop();
+      out[out.length-1]+=' '+lines[i];
+    } else out.push(lines[i]);
+  }
+  return {text:out.join('\n'), boundaries, joined:joins.size};
+}
+
 function createApp(env = process.env, request = fetch) {
   const app = express();
   const direct = require('./director')(env, request);
@@ -90,7 +121,20 @@ function createApp(env = process.env, request = fetch) {
         if (Object.keys(settings).length) body.voice_settings = settings;
         const directed = await direct({text:body.text, voice, model:body.model_id,
           apiKey, signal:controller.signal});
+        const debug = env.DIRECTOR_DIAGNOSTICS === 'true';
+        const single = env.TTS_SINGLE_SPEAKER === 'true';
+        const input = body.text;
         body.text = directed.text;
+        if ((debug || single) && typeof input==='string' && input.length<=4000) {
+          const eligible = /^(applied|unchanged|local_|timeout|fallback_|upstream|off)/.test(directed.status);
+          const info = singleSpeaker(input, body.text, single && eligible);
+          body.text = info.text;
+          if (debug) console.info('tts-diagnostic', JSON.stringify({
+            status:directed.status, stability:valid(settings.stability)?settings.stability:null,
+            single, questionNextLines:info.boundaries, joined:info.joined,
+            cues:directed.cues || []
+          }));
+        }
         res.set('X-TTS-Director', directed.status);
         if (env.DIRECTOR_LOG_STATUS === 'true') console.info('director:', directed.status);
         const session = req.get('x-tts-session');
