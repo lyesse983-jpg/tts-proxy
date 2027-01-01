@@ -158,6 +158,11 @@ module.exports = function makeDirector(env, request) {
     if (count>120) return skip('bypass_segments');
     const groups=choices(env,jobs.filter(j=>j.parts).map(j=>j.source).join('\n'));
     const lines=jobs.flatMap(j=>j.parts?.map((p,i)=>[j.offset+i,p.before+p.line])||[]);
+    // Reuse the same action allowlist, dialogue protection and cue limits offline.
+    const local = jobs.map(j=>j.parts ? render(j.source,j.parts,j.tail,[],intensity,groups) : j.source).join('');
+    const fallback = status => local===text ? skip(status) : {text:local,status:'local_'+status};
+    if (Array.from(text).length <= 30 && local !== text && local.includes('['))
+      return {text:local,status:'applied_local'};
     const controller = new AbortController();
     const stop = () => controller.abort();
     signal.addEventListener('abort',stop,{once:true});
@@ -177,20 +182,21 @@ module.exports = function makeDirector(env, request) {
       });
       if (!response.ok) {
         response.body?.destroy?.();
-        return skip(Number.isInteger(response.status) ? 'upstream_'+response.status : 'upstream');
+        return fallback(Number.isInteger(response.status) ? 'upstream_'+response.status : 'upstream');
       }
       phase = 'response';
       const data = await response.json();
       const choice = data?.choices?.[0];
-      if (choice?.finish_reason === 'length') return skip('fallback_truncated');
+      if (choice?.finish_reason === 'length') return fallback('fallback_truncated');
       const plan = parsePlan(choice?.message?.content, count);
-      if (typeof plan === 'string') return skip('fallback_' + plan);
+      if (typeof plan === 'string') return fallback('fallback_' + plan);
       phase = 'render';
       const result = jobs.map(j=>j.parts ? render(j.source,j.parts,j.tail,
         plan.map(([i,m,c])=>[Number.isInteger(i)?i-j.offset:-1,m,c]),intensity,groups) : j.source).join('');
       return {text:result, status:result===text?'unchanged':'applied'};
     } catch {
-      return skip(controller.signal.aborted?'timeout':'fallback_'+phase);
+      if (signal.aborted) return skip('cancelled');
+      return fallback(controller.signal.aborted?'timeout':'fallback_'+phase);
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort',stop);
