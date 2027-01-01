@@ -68,3 +68,32 @@ test('auth and timeout', async t => {
   assert.equal(calls.length,1);
   assert.equal(calls[0].headers['x-proxy-token'],undefined);
 });
+
+test('WebView preflight stays local, actual POST still needs a key', async t => {
+  let calls = 0;
+  const server = createApp({}, async () => {
+    calls++;
+    return new Response(Readable.from(['audio']));
+  }).listen(0, '127.0.0.1');
+  await require('node:events').once(server, 'listening');
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port + '/text-to-speech/demo?output_format=mp3_44100_128';
+  const origin = 'https://localhost';
+  const headers = { origin, 'access-control-request-method':'POST',
+    'access-control-request-headers':'content-type,xi-api-key' };
+  const pre = await fetch(url, {method:'OPTIONS', headers});
+  assert.equal(pre.status, 204);
+  assert.match(pre.headers.get('access-control-allow-headers'), /xi-api-key/i);
+  assert.equal(pre.headers.get('access-control-allow-origin'), origin);
+  const denied = await fetch(url, {method:'OPTIONS', headers:{...headers,origin:'https://other.example'}});
+  assert.equal(denied.status,403);
+  assert.equal(denied.headers.get('access-control-allow-origin'),null);
+  const noKey = await fetch(url, {method:'POST', headers:{origin}});
+  assert.equal(noKey.status,401);
+  assert.equal(noKey.headers.get('access-control-allow-origin'),origin);
+  assert.equal(calls,0);
+  const ok = await fetch(url, {method:'POST',headers:{origin,'xi-api-key':'mock','content-type':'application/json'},body:'{"text":"test"}'});
+  assert.equal(await ok.text(),'audio');
+  assert.equal(ok.headers.get('access-control-allow-origin'),origin);
+  assert.equal(calls,1);
+});
