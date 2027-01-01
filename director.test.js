@@ -222,3 +222,30 @@ test('timeout reports wait and configured deadline without inventing a response'
   assert.ok(metrics.waitMs>0);
   assert.equal(metrics.headersMs,undefined);
 });
+
+test('empty, fully filtered and partially accepted plans have distinct counts',async()=>{
+  for(const [plan,accepted] of [
+    [[],0], [[[0,'sincere','softly']],0],
+    [[[0,'sincere','softly'],[1,'tease','teasing']],1],
+    [[[1,'tease','teasing'],[1,'tease','smiling'],[77,'daily','curious']],1]
+  ]){
+    const metrics={};
+    const out=await director(env,async(_,opts)=>{
+      const system=JSON.parse(opts.body).messages[0].content;
+      assert.match(system,/候选原样选：.*\bteasing\b/);
+      return answer(plan);
+    })({...input,text:'真的。你倒挺会给自己放假的。',metrics});
+    assert.equal(metrics.proposed,plan.length);
+    assert.equal(metrics.accepted,accepted);
+    assert.equal(metrics.filtered,plan.length-accepted);
+    assert.equal(out.status,accepted?'applied':'unchanged');
+  }
+});
+test('a local reaction replacing a model suggestion does not count as model acceptance',async()=>{
+  const metrics={};
+  const out=await director(env,async()=>answer([[0,'daily','softly']]))({
+    ...input,text:'（忍住笑）我看见了。'+'今天的游戏还没打开。'.repeat(4),metrics});
+  assert.equal(out.status,'applied');
+  assert.equal(metrics.accepted,0);
+  assert.equal(metrics.filtered,1);
+});
