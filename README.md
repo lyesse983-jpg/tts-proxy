@@ -1,4 +1,4 @@
-# TTS Proxy 2.0
+# TTS Proxy 3.0
 
 Node.js 22 或 24。Render 构建命令 npm install，启动 npm start，健康检查 GET /。本地 npm test 使用模拟上游，不调用付费接口。适用于 JSON 请求和音频响应，不支持文件上传。
 
@@ -20,3 +20,23 @@ Node.js 22 或 24。Render 构建命令 npm install，启动 npm start，健康�
 自动续接要求客户端为每个会话提供独立的 X-TTS-Session 请求头（最多 128 字符）。若多人共用密钥，使用每个会话独立的随机值。没有此请求头时不会自动补上下文。显式 previous_text 或 previous_request_ids 优先。仅在上游成功且响应流正常结束后保留最近文本末尾 2000 个 UTF-16 单元，按密钥、会话、音色和模型区分。过期即停用，每 30 秒清理。单进程最多 128 条，重启即清空，多实例间不共享。并行请求不会等待前一段，连续朗读请串行发送。
 
 上线前确认 Render 的部署分支和 Node 版本。先用短句测试，出现问题可回退到之前的部署。
+
+## 3.0 可选语音导演（默认关闭）
+
+复用原 Render 服务，分支 feature/tts-proxy-v3。保留旧设置，启动命令不变。首页 version 应为 3.0.0。先用测试音色，切回 feature/tts-proxy-v2 前移除导演相关密钥。敏感值仅填 Render 环境变量，勿放入 Git、聊天、截图。
+
+| 环境变量 | 设置 |
+| --- | --- |
+| DIRECTOR_ENABLED | true 开启，false 直通 |
+| DIRECTOR_API_KEY | 硅基流动专用密钥，建议限制预算 |
+| DIRECTOR_CLIENT_KEY | 与客户端 xi-api-key 相同的 ElevenLabs 密钥，用于限制谁能调用付费导演。仅本地比对，不发给硅基流动。已配置并校验 PROXY_TOKEN 时可省略 |
+| DIRECTOR_VOICES | 例如 {"VOICE_ID_A":"restrained","VOICE_ID_B":"bright"}，只列允许处理的音色。第三种风格 neutral |
+| DIRECTOR_MODEL | 默认 Qwen/Qwen3-30B-A3B-Instruct-2507 |
+| DIRECTOR_INTENSITY | low、natural（默认）、rich，控制提示偏好，low 同时缩减预算 |
+| DIRECTOR_TIMEOUT_MS | 默认 4500，范围 1–15000 |
+| DIRECTOR_KISS | 默认 false，true 允许紧接明确亲吻动作时新增 kiss，不影响手写标签 |
+| DIRECTOR_LOG_STATUS | true 时打印处理结果，不记录原文或密钥，排查后可关闭 |
+
+仅对所选音色的 eleven_v3、eleven_v4、eleven_v4_turbo 新合成启用。客户端发来的当前文本（包括动作和可能的私人信息）将作为分句发送给硅基流动，可能收费。每次请求最多调用一次，不发送历史或音色 ID。无跨请求情绪记忆。若不愿外发，请关闭。已有方括号标签、超 4000 个 UTF-16 单元、超 120 分句、部分代码和链接等直接跳过。代理不会按模型输出改写台词，仅在成功时去除可识别的短括号动作，在已有分句边界添加白名单提示。未知动作可能被读出。停顿沿用原文，不自动补长停顿。标签计数按原文长度设上限，30/100/250 字以内分别为 1/2/3，更长最多 8。
+
+X-TTS-Director 或日志：off 关闭，unauthorized 导演凭据未配置或不匹配，bypass 跳过，unchanged 有效返回但未修改，applied 修改成功（含仅去动作），timeout 超时，upstream 服务商非成功响应，fallback 异常或格式错误。失败仍将原文交给合成接口。未识别音色仍可正常朗读。自动识别语气依赖模型，不能保证实际音高、重音或笑声。
