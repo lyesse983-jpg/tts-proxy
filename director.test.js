@@ -46,7 +46,7 @@ test('no paid calls for unconfigured voices, tagged text or unauthorized clients
   assert.equal(count,0);
 });
 test('timeout and provider errors fall back to full source',async()=>{
-  const payload={...input,text:'（轻笑）好啊。'};
+  const payload={...input,text:'好啊。'};
   for(const mock of [async()=>({ok:false}),async()=>answer({bad:true}),
     (_,opts)=>new Promise((resolve,reject)=>opts.signal.addEventListener('abort',()=>reject(Error())))]) {
     const out=await director({...env,DIRECTOR_TIMEOUT_MS:'20'},mock)(payload);
@@ -108,7 +108,7 @@ test('expanded vocabulary and protected dialogue',async()=>{
     assert.equal(await run('听听看。',[[0,'daily',t]]),'['+t+'] 听听看。');
   }
   assert.equal(await run('你真行。',[[0,'daily','softly] 改写 [']]),'你真行。');
-  assert.equal(await run('（轻笑）嗯。',['改写']), '（轻笑）嗯。');
+  assert.equal(await run('嗯。',['改写']), '嗯。');
 });
 
 test('wrapped outputs, numeric strings, fenced JSON and partial valid plans', async()=>{
@@ -164,4 +164,25 @@ test('ordinary descriptions reach the director, explicit verbatim requests stay 
     assert.deepEqual(await direct({...input,text}),{text,status:'bypass_verbatim'});
   }
   assert.equal(calls,3);
+});
+
+test('explicit short reaction is local even with an unavailable model',async()=>{
+  let calls=0;
+  const direct=director(env,async()=>{calls++;throw Error()});
+  const out=await direct({...input,text:'（忍住笑）你怎么每次干了坏事，都这么理直气壮。'});
+  assert.equal(calls,0);
+  assert.equal(out.status,'applied_local');
+  assert.equal(out.text,'[holding back laughter] 你怎么每次干了坏事，都这么理直气壮。');
+});
+test('long text keeps explicit reactions on timeout and never retries',async()=>{
+  let calls=0;
+  const direct=director({...env,DIRECTOR_TIMEOUT_MS:'20'},(_,opts)=>new Promise((resolve,reject)=>{
+    calls++;
+    opts.signal.addEventListener('abort',()=>reject(Error()));
+  }));
+  const line='你怎么每次干了坏事，都这么理直气壮。'.repeat(3);
+  const out=await direct({...input,text:'（忍住笑）'+line});
+  assert.equal(calls,1);
+  assert.equal(out.status,'local_timeout');
+  assert.equal(out.text,'[holding back laughter] '+line);
 });
