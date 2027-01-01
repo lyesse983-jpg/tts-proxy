@@ -119,8 +119,9 @@ function createApp(env = process.env, request = fetch) {
           delete body.speed;
         }
         if (Object.keys(settings).length) body.voice_settings = settings;
+        const metrics = {};
         const directed = await direct({text:body.text, voice, model:body.model_id,
-          apiKey, signal:controller.signal});
+          apiKey, metrics, signal:controller.signal});
         const debug = env.DIRECTOR_DIAGNOSTICS === 'true';
         const single = env.TTS_SINGLE_SPEAKER === 'true';
         const input = body.text;
@@ -132,7 +133,7 @@ function createApp(env = process.env, request = fetch) {
           if (debug) console.info('tts-diagnostic', JSON.stringify({
             status:directed.status, stability:valid(settings.stability)?settings.stability:null,
             single, questionNextLines:info.boundaries, joined:info.joined,
-            cues:directed.cues || []
+            ...metrics, cues:directed.cues || []
           }));
         }
         res.set('X-TTS-Director', directed.status);
