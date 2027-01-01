@@ -186,3 +186,8 @@ test('long text keeps explicit reactions on timeout and never retries',async()=>
   assert.equal(out.status,'local_timeout');
   assert.equal(out.text,'[holding back laughter] '+line);
 });
+
+test('trace includes only final approved cues and skips rejected proposals',async()=>{
+  const out=await director({...env,DIRECTOR_DIAGNOSTICS:'true'},async()=>answer([[0,'daily','private'],[1,'daily','curious']]))({...input,text:'听见了。怎么了？'});
+  assert.deepEqual(out.cues,[{clause:2,tag:'curious'}]);
+});
