@@ -249,3 +249,22 @@ test('a local reaction replacing a model suggestion does not count as model acce
   assert.equal(metrics.accepted,0);
   assert.equal(metrics.filtered,1);
 });
+
+test('two short rows and localized fields normalize without exposing dialogue',async()=>{
+  for(const plan of [[[0,'curious'],[1,'teasing']],
+    [{'序号':0,'档位':'日常','提示':'curious'},{i:1,tag:'teasing'}]]){
+    const metrics={};
+    const out=await director(env,async()=>answer({plan}))({...input,metrics,text:'你听到了？你听得倒挺清楚。'});
+    assert.equal(metrics.proposed,2);
+    assert.equal(metrics.accepted,1);
+    assert.equal(out.text,'[curious] 你听到了？你听得倒挺清楚。');
+  }
+});
+test('invalid shape exposes only fixed reasons and keeps original text',async()=>{
+  const metrics={};
+  const out=await director(env,async()=>answer([[0,'secret','curious'],[20,'daily','secret']]))({...input,metrics,text:'原话。'});
+  assert.equal(out.status,'fallback_shape');
+  assert.equal(out.text,'原话。');
+  assert.deepEqual(metrics.invalid,{mode:1,index:1});
+  assert.ok(!JSON.stringify(metrics).includes('secret'));
+});
