@@ -1,69 +1,113 @@
-// ============ index.js ============
+'use strict';
 
 const express = require('express');
 const fetch = require('node-fetch');
-const app = express();
+const { createHash } = require('node:crypto');
+const { pipeline } = require('node:stream/promises');
 
-app.use(express.json({ limit: '10mb' }));
+function createApp(env = process.env, request = fetch) {
+  const app = express();
+  const timeout = Number(env.TTS_TIMEOUT_MS || 120000);
+  const ttl = Number(env.TTS_CONTEXT_SECONDS || 0);
+  const stability = Number(env.TTS_STABILITY || 0.4);
+  const voices = JSON.parse(env.TTS_VOICE_STABILITY || '{}');
+  const valid = n => Number.isFinite(n) && n >= 0 && n <= 1;
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600000 ||
+      !Number.isInteger(ttl) || ttl < 0 || ttl > 3600 ||
+      !valid(stability) || !voices || typeof voices !== 'object' ||
+      Array.isArray(voices) || !Object.values(voices).every(valid)) {
+    throw new Error('Invalid TTS configuration');
+  }
 
-// ====== 改这里 ======
-const VOICE_SETTINGS = {
-  stability: 0.25,
-  similarity_boost: 0.8,
-  style: 0.95
-};
-const SPEED = 1.10;
-// ====================
+  const history = new Map();
+  let sequence = 0;
+  function remember(key, text, order) {
+    if (history.get(key)?.order > order) return;
+    history.delete(key);
+    if (history.size >= 128) history.delete(history.keys().next().value);
+    history.set(key, { text, order, expires: Date.now() + ttl * 1000 });
+  }
+  if (ttl) setInterval(() => {
+    for (const [key, value] of history) {
+      if (value.expires <= Date.now()) history.delete(key);
+    }
+  }, 30000).unref();
 
-// 上下文记忆：存上一次生成的文本
-let lastText = '';
+  app.get('/', (_, res) => res.json({ status: 'ok', service: 'tts-proxy' }));
+  app.use((req, res, next) => {
+    if (!req.get('xi-api-key') ||
+        (env.PROXY_TOKEN && req.get('x-proxy-token') !== env.PROXY_TOKEN)) {
+      return res.sendStatus(401);
+    }
+    next();
+  });
+  app.use(express.json({ limit: '10mb' }));
+  app.use(async (req, res) => {
+    const path = req.path.replace(/^\/v1(?=\/)/, '');
+    const query = req.originalUrl.slice(req.path.length);
+    const url = 'https://api.elevenlabs.io/v1' + path + query;
+    const apiKey = req.get('xi-api-key');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    res.once('close', () => {
+      if (!res.writableFinished) controller.abort();
+    });
+    const order = ++sequence;
+    let key;
+    try {
+      const headers = { 'xi-api-key': apiKey };
+      const opts = { method: req.method, headers, signal: controller.signal, redirect: 'error' };
+      const body = { ...req.body };
+      const match = path.match(/^\/text-to-speech\/([^/]+)(?:\/|$)/);
+      if (match && req.method === 'POST') {
+        const voice = match[1];
+        body.model_id ??= env.TTS_MODEL || 'eleven_v4';
+        const settings = { ...body.voice_settings };
+        if (Object.hasOwn(voices, voice)) settings.stability ??= voices[voice];
+        if (/^eleven_v4(?:_|$)/.test(body.model_id)) {
+          settings.stability ??= stability;
+          settings.similarity_boost ??= 0.8;
+          delete settings.style;
+          delete settings.speed;
+          delete body.speed;
+        }
+        if (Object.keys(settings).length) body.voice_settings = settings;
+        const session = req.get('x-tts-session');
+        if (ttl && session && session.length <= 128 && typeof body.text === 'string' && body.text) {
+          key = createHash('sha256').update(JSON.stringify(
+            [apiKey, session, voice, body.model_id]
+          )).digest('hex');
+          const prev = history.get(key);
+          if (prev && prev.expires > Date.now() && !('previous_text' in body) &&
+              !('previous_request_ids' in body)) body.previous_text = prev.text;
+        }
+      }
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        headers['content-type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+      const upstream = await request(url, opts);
+      res.status(upstream.status);
+      for (const name of ['content-type', 'request-id', 'character-cost', 'retry-after']) {
+        const value = upstream.headers.get(name);
+        if (value) res.set(name, value);
+      }
+      res.set('Cache-Control', 'no-store');
+      await pipeline(upstream.body, res, { signal: controller.signal });
+      if (key && upstream.ok && res.writableFinished) {
+        remember(key, body.text.slice(-2000), order);
+      }
+    } catch {
+      if (!res.headersSent && !res.destroyed) {
+        res.sendStatus(controller.signal.aborted ? 504 : 502);
+      } else if (!res.destroyed) res.destroy();
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  app.use((err, req, res, next) => res.sendStatus(err.status === 413 ? 413 : 400));
+  return app;
+}
 
-app.get('/', (req, res) => res.json({ status: 'ok', service: 'tts-proxy' }));
-
-app.all('/*', async (req, res) => {
- try {
- const url = `https://api.elevenlabs.io/v1${req.path}`;
-
- const headers = {};
- if (req.headers['xi-api-key']) headers['xi-api-key'] = req.headers['xi-api-key'];
-
- const opts = { method: req.method, headers };
-
- if (req.method !== 'GET' && req.method !== 'HEAD') {
- const body = { ...req.body };
- if (req.path.includes('/text-to-speech')) {
- body.voice_settings = VOICE_SETTINGS;
- body.speed = SPEED;
- body.model_id = 'eleven_v4';
-
- // 自动补上下文
- if (!body.previous_text && lastText) {
- body.previous_text = lastText;
- }
-
- // 记住这次的文本给下次用
- if (body.text) {
- lastText = body.text;
- }
- }
- opts.body = JSON.stringify(body);
- headers['content-type'] = 'application/json';
- }
-
- const resp = await fetch(url, opts);
- res.status(resp.status);
- resp.headers.forEach((v, k) => {
- if (k !== 'transfer-encoding' && k !== 'content-encoding') {
- res.setHeader(k, v);
- }
- });
- resp.body.pipe(res);
- } catch (e) {
- console.error('Proxy error:', e);
- res.status(500).json({ error: e.message });
- }
-});
-
-app.listen(process.env.PORT || 3000, () => {
- console.log('TTS proxy running');
-});
+module.exports = createApp;
+if (require.main === module) createApp().listen(process.env.PORT || 3000);
