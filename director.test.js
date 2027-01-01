@@ -110,3 +110,25 @@ test('expanded vocabulary and protected dialogue',async()=>{
   assert.equal(await run('你真行。',[[0,'daily','softly] 改写 [']]),'你真行。');
   assert.equal(await run('（轻笑）嗯。',['改写']), '（轻笑）嗯。');
 });
+
+test('wrapped outputs, numeric strings, fenced JSON and partial valid plans', async()=>{
+  for (const content of ['\x60\x60\x60json\n[["0","tease","[smiling]"]]\n\x60\x60\x60',
+    '{"plan":[{"index":0,"mode":"tease","tag":"smiling"}]}',
+    '[0,"tease","smiling"]','[null,[0,"tease","smiling"]]']) {
+    const out=await director(env,async()=>({ok:true,json:async()=>({choices:[{message:{content}}]})}))({...input,text:'还真点头啊？'});
+    assert.equal(out.text,'[smiling] 还真点头啊？');
+  }
+});
+test('fallback codes do not reveal content',async()=>{
+  for(const [mock,reason] of [
+    [async()=>{throw Error('private')},'network'],
+    [async()=>({ok:true,json:async()=>{throw Error('private')}}),'response'],
+    [async()=>answer({bad:true}),'shape'],
+    [async()=>({ok:true,json:async()=>({})}),'empty'],
+    [async()=>({ok:true,json:async()=>({choices:[{message:{content:'private'}}]})}),'json'],
+    [async()=>({ok:true,json:async()=>({choices:[{finish_reason:'length'}]})}),'truncated']
+  ]) {
+    const out=await director(env,mock)({...input,text:'原文'});
+    assert.deepEqual(out,{text:'原文',status:'fallback_'+reason});
+  }
+});
